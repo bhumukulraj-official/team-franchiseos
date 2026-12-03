@@ -1,42 +1,52 @@
 # Architecture — FranchiseOS
 
-Status: approved minimal design. No source code, migrations or runtime behavior is claimed to exist.
+Status: proposed minimal design for the ₹35,000 bounded pilot. No source code, migrations or runtime behavior is claimed to exist. Decision records are in `adr/`.
 
 ## Deployment shape and modules
-**Next.js interface and one NestJS application with branch-scoped domain modules.** Prefer one deployable business backend to keep the ₹35,000 envelope realistic. The list originally suggests: `Next.js (Multi-tenant), NestJS, PostgreSQL, RBAC`. Select maintained supported versions during implementation; do not freeze Next.js 14 or particular AI model names merely because the idea list mentions them.
 
-Modules: identity/configuration → branch, royalty, transfer → provider adapters → audit/error handling. UI requests pass through server-side validation and domain permissions before database writes or provider calls. For a worker-only tool, configuration uses an operator-only file/environment, not unnecessary registration screens.
+**One Next.js full-stack modular monolith.** Modules: brand/branch/membership → manual sales/approval/royalty → stock transfer request/dispatch/receipt → SOP document/version/access → lead assignment/status → audit. Every mutation passes server-side validation and brand + branch scope authorization. No bank settlement, tax consolidation, external inventory or ERP module exists.
 
-Data flow: authorized input → validation/limits → persist minimal record → apply domain logic → human review where required → authorized external action/export → persisted outcome. Slow external operations use a bounded job table/worker where necessary. Start with cron or Postgres-backed job records; add Redis/BullMQ only if workflow concurrency/retry demands justify the extra service (the workflow-builder idea may warrant it after measurement).
+Data flow: branch sales draft/submission → brand approval → versioned royalty statement → manual settlement record. Transfer and lead workflows use synchronous transactions/version guards. SOP files are private and access-checked. Worker only computes projections and cannot approve/settle.
 
-## Conceptual data model
-- `Branch(brandId,name)`
-- `SalesReport(branchId,period,totalPaise)`
-- `Royalty(reportId,rate,amountPaise)`
-- `Transfer(fromBranch,toBranch,status)`
-- `Lead(branchId,status)`
-- Add stable IDs, created/updated timestamps and owner/business scope to persisted entities; keep personal fields only when required.
-- Job/Event when asynchronous: id, sourceEventId (unique per provider), entityId, state, attempts, nextAttemptAt and sanitized lastError. Replaying the same event must not duplicate an external effect.
-- AuditEntry: actor, action, resource, timestamp, outcome; redact tokens and sensitive bodies.
+## Conceptual data model and access
 
-Storage proposal: **PostgreSQL for business records and job/event state**. Objects are private by default and referenced by key; downloads require authorized expiring links. DB foreign keys and indexes are to be implemented after entity/volume approval, not presumed present. Enforce relationship ownership and unique provider IDs. Store financial values as integer paise with currency; choose exact decimal arithmetic for rates/quantities, and define rounding before invoice/royalty/calorie-independent calculations.
+- `Brand(id,name,status)` and `Branch(id,brandId,code,name,status)` — Brand admin read/write; Branch users read own branch; unique brand + branch code, maximum three active branches.
+- `Membership(id,brandId,branchId,userId,role,status)` — Brand admin read/write; Branch user read own. Unique active user/branch/role.
+- `SalesPeriod(id,brandId,branchId,period,status,submittedBy,approvedBy,version)` — Brand admin read/approve; Branch manager read/submit own; Branch staff read/create draft own; Worker read.
+- `SalesLine(id,salesPeriodId,kind,amountMinor,currency,description)` — Brand admin read; Branch users read/create/edit own draft under role rules.
+- `RoyaltyStatement(id,salesPeriodId,rateVersion,formulaVersion,calculationVersion,royaltyMinor,status,settlementRef)` — Brand admin read/approve/settle; Branch users read own; Worker calculate. Unique sales period + calculation version.
+- `StockTransfer(id,brandId,sourceBranchId,destinationBranchId,status,requestedBy,dispatchedBy,receivedBy,version)` and `TransferItem(id,transferId,sku,quantity,receivedQuantity)` — Brand admin read/manage; source/destination branch users act within scope.
+- `SOPDocument(id,brandId,title,version,fileKey,accessRule,status,publishedBy)` — Brand admin read/write/publish; Branch users read authorized.
+- `Lead(id,brandId,branchId,assigneeId,contact,status,version)` and `LeadEvent(...)` — Brand admin read/write/assign; Branch manager read/assign own; Branch staff read/update assigned.
+- `AuditEntry(actor,action,resource,timestamp,outcome)` — Brand admin read; service append.
+
+All entities carry stable IDs, brand scope and created/updated timestamps; branch-owned rows carry branch scope. Money is integer minor units with currency. Exact constraints/retention are implemented after FO-01 to FO-07 close.
 
 ## State flow and invariants
-`sales_draft → submitted → approved → royalty_due → settled;transfer_requested → dispatched → received`
 
-Reject actions that do not apply to the current state; use a version/transaction guard on competing mutations. A failed provider action preserves retryable state and visible failure evidence. Finished/approved financial or contractual outputs are versioned rather than silently overwritten. No public publication or irreversible write is triggered merely by displaying a preview.
+Sales/royalty: `sales_draft → submitted → approved → royalty_due → settled`; transfer: `transfer_requested → dispatched → received`
+
+- Branch user saves/submits sales: `sales_draft → submitted`; brand admin approval: `submitted → approved`; calculation creates `royalty_due`; brand admin records manual settlement as `settled`. No bank transfer occurs.
+- Rejected/returned sales go back to `sales_draft` with reason and preserve prior submissions; edits after approval create a new version and require re-approval.
+- Transfer request: source branch creates `transfer_requested`; authorized dispatch moves to `dispatched` and reserves/deducts under FO-05; destination receipt moves to `received` with actual quantities. Discrepancy/cancellation follows FO-05 and is audited.
+- SOP publish/version grants access under FO-06; superseded versions remain auditable and unauthorized branches cannot read.
+- Lead assignment stays in scope; status/reassignment is audited and cannot duplicate the lead.
+
+Reject invalid transitions, stale versions and cross-branch actions. A failed save leaves the prior state unchanged and visible for retry.
 
 ## Security and privacy model
-- Default single-business scope. Every resource query checks ownership/membership; role checking alone is insufficient. Explicitly public pages expose only publishable fields.
-- Operator authentication: use one maintained auth mechanism with secure sessions/CSRF protection as applicable. If worker-only, restrict OS/service account and configuration access instead. No phone OTP requirement without a real user need.
-- Store secrets on the server/environment; encrypt long-lived provider tokens and rotate on handover. HTTPS; never ship a service key to browser JavaScript.
-- Validate file type/size and identifiers; sanitize rendered rich text; parameterize DB access; rate-limit public entry points; avoid private-network URL fetching and revalidate redirects/DNS for any URL ingestion.
-- Validate provider webhook signature over the required raw payload; reject stale/replayed events when supported; persist before acknowledging when reliable processing requires it.
-- Use test data before production. Agree retention/deletion, access logs, backup retention and third-party processing consent with the client. Do not put original client screenshots/data in public portfolios.
+
+- Every query checks brand tenant and branch membership; role alone is insufficient. Anonymous access is denied.
+- Use one maintained auth mechanism with secure sessions. Brand admin approves/settles; branch manager/staff are limited to own-branch/assigned actions; worker cannot approve/settle.
+- Validate sales/rates/periods, transfer quantities/transitions, SOP type/size/access and lead fields; parameterize database access.
+- Store SOP files privately and serve authorized downloads. Record audit for membership, sales approval, royalty, settlement, transfer, SOP, lead and denied attempts.
+- Use synthetic branch data until production approval. Agree retention/backup and offboarding before live sales/leads.
 
 ## Product-specific safety / design decisions
-- Tenant isolation is essential.
-- Royalty basis needs signed business rules.
-- Stock transfers must not double-count balances.
 
-These are proposed guardrails, not signed ADRs. Full OpenAPI, database DDL, exhaustive state diagrams and vendor-specific code contracts are intentionally deferred until approved scope/provider access.
+- One brand and at most three active branches; no unlimited-branch or multi-brand SaaS claim.
+- Royalty uses only approved manual sales/rates and is versioned; no automated bank settlement or tax consolidation.
+- Transfer state changes are transactional and auditable; stock is never silently adjusted.
+- SOP and lead access is branch/role scoped; cross-branch access is denied.
+
+These decisions are recorded with Status, Context, Decision and Consequences in `adr/`.

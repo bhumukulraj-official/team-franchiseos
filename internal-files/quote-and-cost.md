@@ -28,8 +28,14 @@ Quote line items on the studio API use rupees.
 Enterprise franchise ERP, automated bank settlement, tax consolidation, unlimited branches. Also excluded: native mobile apps, enterprise multi-tenancy unless explicitly scoped, data migration, 24/7 support, custom hardware, penetration-test certification and full legal/tax compliance certification.
 
 ## Still open before a quote is sent
-- Tax inclusive or exclusive
-- Revisions included
-- Whether a contract signature is required
-- Quote valid-until date
-- Warranty, support, cancellation and IP terms
+
+| Item | Owner | Status | Due gate / build impact |
+|---|---|---|---|
+| FO-01 tenant isolation and brand/branch/user provisioning | Client brand owner + Studio lead | Open — blocker | M1; blocks tenancy/roles |
+| FO-02 brand admin/branch manager/staff role matrix | Client brand owner | Open — blocker | M1; blocks access |
+| FO-03 royalty formula/rates/periods/returns/rounding/approval | Client brand owner + accountant | Open — blocker | M1; blocks royalty |
+| FO-04 manual settlement reference/status/recorder | Client brand owner | Open — blocker | M2; blocks settlement |
+| FO-05 stock source/transfer reservation/receipt/cancellation | Client brand owner | Open — blocker | M2; blocks transfers |
+| FO-06 SOP types/size/version/access and lead rules | Client brand owner | Open — blocker | M2; blocks SOP/leads |
+| FO-07 branch/sales/transfer/lead fixtures, acceptance signatory and retention | Client owner | Open — blocker | M2/M3; blocks acceptance |
+| FO-08 tax inclusive/exclusive, revisions, contract signature, quote validity, warranty, support, cancellation and IP | Studio lead + Client owner | Open — commercial gate | Blocks quote/contract |
