@@ -23,8 +23,8 @@ Royalty calc, stock transfer, SOP docs, lead assignment.
 - **F4:** Track stock-transfer records, SOP documents and lead assignments.
 
 ## Budget the request would carry
-- Proposed: ₹30,000
-- Same amount in paise for `POST /requests`: 3000000
+- Proposed: ₹35,000
+- Same amount in paise for `POST /requests`: 3500000
 - Currency: INR
 - Flexible: no, until a client negotiates
 - Deadline: not set
